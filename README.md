@@ -123,7 +123,7 @@ src/
     ui/                    Design-system primitives
     layout/                Header, footer, navigation
     vehicles/              Cards, gallery, filters, specifications
-    financing/             Installment calculator
+    financing/             Lender financing sheets
     forms/                 Inquiry and test-drive forms
   lib/
     supabase/              Browser / server / public / service-role clients

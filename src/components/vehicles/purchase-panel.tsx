@@ -3,12 +3,12 @@
 import * as React from 'react'
 import { CalendarClock, MessageSquare, Phone, Tag } from 'lucide-react'
 
-import { FinancingCalculator, type CalculatorState } from '@/components/financing/financing-calculator'
+import { QuoteSheet, type QuoteChoice } from '@/components/financing/quote-sheet'
 import { InquiryForm } from '@/components/forms/inquiry-form'
 import { TestDriveForm } from '@/components/forms/test-drive-form'
 import { Button } from '@/components/ui/button'
 import { Modal } from '@/components/ui/modal'
-import type { FinancingConfiguration } from '@/lib/data/financing'
+import type { FinancingQuote } from '@/lib/financing/quotes'
 import type { VehiclePricing } from '@/lib/pricing'
 import { formatPeso } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -20,16 +20,17 @@ type PurchaseMode = 'cash' | 'installment'
  * Cash / installment panel on the vehicle page.
  *
  * The switcher changes how the price is framed, not what the customer can do:
- * both modes lead to an inquiry, and whichever numbers the calculator is
- * showing travel with it so the salesperson opens a request that already has
- * the customer's assumptions in it.
+ * both modes lead to an inquiry, and the lender and term picked under
+ * Installment travel with it. Installment shows the unit's own financing
+ * sheet; its down payment is fixed, so there is no percentage to adjust.
  */
 export function PurchasePanel({
   vehicleId,
   vehicleTitle,
   pricing,
   status,
-  configuration,
+  quotes,
+  disclaimer,
   providers,
   phone,
   telHref,
@@ -39,15 +40,15 @@ export function PurchasePanel({
   vehicleTitle: string
   pricing: VehiclePricing
   status: VehicleStatus
-  configuration: FinancingConfiguration
+  quotes: FinancingQuote[]
+  disclaimer: string
   providers: FinancingProviderRow[]
   phone: string | null
   telHref: string | null
   sourcePath: string
 }) {
   const [mode, setMode] = React.useState<PurchaseMode>('cash')
-  const [calculator, setCalculator] = React.useState<CalculatorState | null>(null)
-  const [monthly, setMonthly] = React.useState<number | null>(null)
+  const [choice, setChoice] = React.useState<QuoteChoice | null>(null)
   const [inquiryOpen, setInquiryOpen] = React.useState(false)
   const [testDriveOpen, setTestDriveOpen] = React.useState(false)
 
@@ -55,13 +56,10 @@ export function PurchasePanel({
   const isReserved = status === 'reserved'
 
   const financingDefaults =
-    calculator && mode === 'installment'
+    choice && mode === 'installment'
       ? {
-          downPaymentAmount: calculator.downPayment,
-          downPaymentPercent: calculator.downPaymentPercent,
-          loanTermMonths: calculator.termMonths,
-          interestRate: calculator.interestRate,
-          providerId: calculator.providerId,
+          loanTermMonths: choice.termMonths,
+          providerId: providers.find((provider) => provider.name === choice.provider)?.id ?? null,
         }
       : null
 
@@ -127,14 +125,14 @@ export function PurchasePanel({
             aria-labelledby="tab-installment"
             className="animate-fade-in"
           >
-            <FinancingCalculator
-              configuration={configuration}
-              initialPrice={pricing.price}
-              onChange={(state, result) => {
-                setCalculator(state)
-                setMonthly(result.isValid ? result.monthlyPayment : null)
-              }}
-            />
+            {quotes.length > 0 ? (
+              <QuoteSheet quotes={quotes} disclaimer={disclaimer} onChange={setChoice} />
+            ) : (
+              <p className="text-sm leading-relaxed text-ink-700">
+                Financing is available for this unit. Ask us and we will send you its down payment
+                and the monthly payment for each term.
+              </p>
+            )}
           </div>
         )}
       </div>
@@ -175,10 +173,10 @@ export function PurchasePanel({
         ) : null}
       </div>
 
-      {mode === 'installment' && monthly ? (
+      {mode === 'installment' && choice && quotes.length > 0 ? (
         <p className="tabular mt-4 text-center text-sm text-ink-600">
-          Estimated <span className="font-semibold text-ink-900">{formatPeso(monthly)}</span>
-          /month
+          <span className="font-semibold text-ink-900">{formatPeso(choice.monthly)}</span>/month
+          over {choice.termMonths} months with {choice.provider}
         </p>
       ) : null}
 

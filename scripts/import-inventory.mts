@@ -14,6 +14,9 @@
  * anything changed since in the admin. An existing unit's status is never
  * touched, so a car marked sold in the admin stays sold.
  *
+ * Financing sheets for units on sale now are kept in financing-sheets.mts
+ * (npm run financing:sheets), which also handles a unit with two lenders.
+ *
  * Financing note: the quotes below are fixed monthly figures from JACCS, not
  * interest rates. The script solves the amortisation formula backwards for each
  * term so the on-site calculator reproduces those exact monthlies, and the
@@ -25,6 +28,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { createClient } from '@supabase/supabase-js'
 
+import { annualRateFor, peso } from './financing-math.mts'
 import { makeVariants } from './image-variants.mts'
 
 /* -------------------------------------------------------------------------- */
@@ -55,32 +59,7 @@ const IMAGES_ROOT = 'images'
 /* Financing maths                                                             */
 /* -------------------------------------------------------------------------- */
 
-/**
- * Solves for the monthly interest rate that turns `principal` over `months`
- * into `payment`, by bisection. Returns the annual nominal rate as a
- * percentage, which is what `financing_rates.interest_rate` stores.
- */
-function annualRateFor(principal: number, months: number, payment: number): number {
-  const factor = payment / principal
-
-  // Nothing to solve: the payments barely cover the principal.
-  if (factor <= 1 / months) return 0
-
-  let low = 0
-  let high = 1 // 100% per month is far beyond any real quote
-  for (let i = 0; i < 200; i += 1) {
-    const mid = (low + high) / 2
-    const growth = (1 + mid) ** months
-    const guess = (mid * growth) / (growth - 1)
-    if (guess > factor) high = mid
-    else low = mid
-  }
-
-  return Number((((low + high) / 2) * 12 * 100).toFixed(4))
-}
-
-const peso = (value: number) =>
-  `₱${value.toLocaleString('en-PH', { maximumFractionDigits: 0 })}`
+// annualRateFor and peso live in financing-math.mts, shared with financing-sheets.mts.
 
 /* -------------------------------------------------------------------------- */
 /* Inventory                                                                   */

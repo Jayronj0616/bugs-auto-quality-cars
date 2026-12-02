@@ -3,13 +3,11 @@ import 'server-only'
 import { cache } from 'react'
 
 import {
-  defaultsFromSettings,
   getFinancingProviders,
   getVehicleRates,
-  pickVehicleRate,
+  lowestSheetMonthly,
 } from '@/lib/data/financing'
 import { formatAddress, getDealershipSettings } from '@/lib/data/settings'
-import { estimateMonthlyPayment } from '@/lib/financing/calculator'
 import { resolvePricing } from '@/lib/pricing'
 import { PUBLICLY_VISIBLE_STATUSES } from '@/lib/constants'
 import { createPublicSupabaseClient } from '@/lib/supabase/server'
@@ -31,7 +29,6 @@ const MAX_VEHICLES = 40
 
 export const getChatContext = cache(async (): Promise<ChatContext> => {
   const settings = await getDealershipSettings()
-  const defaults = defaultsFromSettings(settings)
 
   const base: ChatContext = {
     businessName: settings.business_name,
@@ -44,7 +41,6 @@ export const getChatContext = cache(async (): Promise<ChatContext> => {
     financingDisclaimer: settings.financing_disclaimer,
     responseTimeNote: settings.response_time_note,
     vehicles: [],
-    financing: defaults,
     providers: [],
   }
 
@@ -84,21 +80,9 @@ export const getChatContext = cache(async (): Promise<ChatContext> => {
       promo_ends_at: row.promo_ends_at as string | null,
     })
 
-    // Quote the rate configured for this unit, not the dealership's generic
-    // default - the assistant must not undercut the real financing offer.
-    const termMonths = (row.default_term_months as number | null) ?? defaults.termMonths
-    const vehicleRate = pickVehicleRate(vehicleRates.get(row.id as string), termMonths)
-    const downPaymentPercent =
-      (row.default_down_payment_percent as number | null) ??
-      vehicleRate?.minimumDownPaymentPercent ??
-      defaults.downPaymentPercent
-
-    const monthly = estimateMonthlyPayment({
-      vehiclePrice: pricing.price,
-      downPaymentPercent,
-      termMonths,
-      annualInterestRate: vehicleRate?.interestRate ?? defaults.interestRate,
-    })
+    // Only the unit's own financing sheet - the assistant must never quote a
+    // payment the dealership cannot actually offer.
+    const sheet = lowestSheetMonthly(pricing.price, vehicleRates.get(row.id as string))
 
     return {
       id: row.id as string,
@@ -106,7 +90,7 @@ export const getChatContext = cache(async (): Promise<ChatContext> => {
       title: [row.year, row.brand, row.model, row.variant].filter(Boolean).join(' '),
       price: pricing.price,
       compareAtPrice: pricing.compareAtPrice,
-      monthly: monthly > 0 ? monthly : null,
+      monthly: sheet?.monthly ?? null,
       status: row.status as Extract<VehicleStatus, 'published' | 'reserved' | 'sold'>,
       condition: row.condition as string,
       bodyType: (row.body_type as string | null) ?? null,
@@ -117,8 +101,8 @@ export const getChatContext = cache(async (): Promise<ChatContext> => {
       seatingCapacity: (row.seating_capacity as number | null) ?? null,
       engine: (row.engine as string | null) ?? null,
       hasPhotos: (row.vehicle_images?.length ?? 0) > 0,
-      downPaymentPercent,
-      termMonths,
+      downPayment: sheet?.downPayment ?? null,
+      termMonths: sheet?.termMonths ?? null,
     }
   })
 

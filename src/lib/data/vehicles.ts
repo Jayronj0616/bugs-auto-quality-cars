@@ -9,8 +9,7 @@ import {
   VEHICLES_PER_PAGE,
   type SortOption,
 } from '@/lib/constants'
-import { estimateMonthlyPayment } from '@/lib/financing/calculator'
-import { getVehicleRates, pickVehicleRate, type VehicleRate } from '@/lib/data/financing'
+import { getVehicleRates, lowestSheetMonthly, type VehicleRate } from '@/lib/data/financing'
 import { resolvePricing, type VehiclePricing } from '@/lib/pricing'
 import { createPublicSupabaseClient } from '@/lib/supabase/server'
 import type {
@@ -32,7 +31,7 @@ import type {
 export type VehicleSummary = VehicleRow & {
   images: VehicleImageRow[]
   pricing: VehiclePricing
-  /** Indicative monthly payment using the applicable defaults. Null if unknown. */
+  /** Lowest monthly on the unit's own financing sheet. Null when it has no sheet. */
   monthlyFrom: number | null
   title: string
 }
@@ -107,27 +106,14 @@ function decorate(
 
   const pricing = resolvePricing(row)
 
-  // A rate configured for this specific vehicle beats the dealership default.
-  // Without it the card can quote a monthly payment well below what the
-  // financing provider actually offers on that unit.
-  const termMonths = row.default_term_months ?? defaults.termMonths
-  const vehicleRate = pickVehicleRate(vehicleRates?.get(row.id), termMonths)
-
-  const monthly = estimateMonthlyPayment({
-    vehiclePrice: pricing.price,
-    downPaymentPercent:
-      row.default_down_payment_percent ??
-      vehicleRate?.minimumDownPaymentPercent ??
-      defaults.downPaymentPercent,
-    termMonths,
-    annualInterestRate: vehicleRate?.interestRate ?? defaults.interestRate,
-  })
+  // Only from the unit's own financing sheet; no sheet, no monthly figure.
+  const sheet = lowestSheetMonthly(pricing.price, vehicleRates?.get(row.id))
 
   return {
     ...row,
     images,
     pricing,
-    monthlyFrom: monthly > 0 ? monthly : null,
+    monthlyFrom: sheet?.monthly ?? null,
     title: vehicleTitle(row),
   }
 }

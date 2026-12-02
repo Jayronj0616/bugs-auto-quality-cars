@@ -15,11 +15,11 @@ import { SectionHeading } from '@/components/ui/surfaces'
 import { labelFor } from '@/lib/constants'
 import {
   defaultsFromSettings,
-  getFinancingConfiguration,
   getFinancingProviders,
   resolveFinancingDefaults,
 } from '@/lib/data/financing'
 import { getDealershipSettings } from '@/lib/data/settings'
+import { quotesFromSpecifications } from '@/lib/financing/quotes'
 import {
   getPublishedVehicleSlugs,
   getRelatedVehicles,
@@ -95,8 +95,8 @@ export default async function VehicleDetailPage({ params }: PageProps<'/cars/[sl
 
   if (!vehicle) notFound()
 
-  const [configuration, providers, related] = await Promise.all([
-    getFinancingConfiguration(settings, vehicle),
+  const quotes = quotesFromSpecifications(vehicle.specifications)
+  const [providers, related] = await Promise.all([
     getFinancingProviders(),
     getRelatedVehicles(vehicle, resolveFinancingDefaults(settings, vehicle), 3),
   ])
@@ -179,7 +179,8 @@ export default async function VehicleDetailPage({ params }: PageProps<'/cars/[sl
                 vehicleTitle={vehicle.title}
                 pricing={vehicle.pricing}
                 status={vehicle.status}
-                configuration={configuration}
+                quotes={quotes}
+                disclaimer={settings.financing_disclaimer}
                 providers={providers}
                 phone={settings.phone}
                 telHref={telHref}
@@ -270,7 +271,8 @@ export default async function VehicleDetailPage({ params }: PageProps<'/cars/[sl
               vehicleTitle={vehicle.title}
               pricing={vehicle.pricing}
               status={vehicle.status}
-              configuration={configuration}
+              quotes={quotes}
+              disclaimer={settings.financing_disclaimer}
               providers={providers}
               phone={settings.phone}
               telHref={telHref}

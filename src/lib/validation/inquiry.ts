@@ -3,11 +3,9 @@ import { z } from 'zod'
 import { CONTACT_METHODS, FINANCING_INQUIRY_TYPES, INQUIRY_STATUSES, INQUIRY_TYPES } from '@/lib/constants'
 import {
   enumFromOptions,
-  optionalDecimal,
   optionalEmailSchema,
   optionalInteger,
   optionalIsoDateSchema,
-  optionalMoney,
   optionalText,
   optionalUuidSchema,
   phoneSchema,
@@ -38,10 +36,7 @@ export const inquirySchema = z
     // Financing snapshot. Optional in general, required in substance once the
     // customer has actually chosen an installment plan (see superRefine below).
     financingProviderId: optionalUuidSchema,
-    downPaymentAmount: optionalMoney,
-    downPaymentPercent: optionalDecimal(0, 99.99, 'down payment percentage'),
     loanTermMonths: optionalInteger(1, 120, 'loan term'),
-    interestRate: optionalDecimal(0, 100, 'interest rate'),
 
     sourcePath: optionalText(255),
 

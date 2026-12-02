@@ -12,7 +12,6 @@ import { submitInquiry } from '@/lib/actions/public-submissions'
 import type { FieldErrors } from '@/lib/actions/result'
 import type { FinancingProviderRow, InquiryType } from '@/types/database'
 import { formatPeso } from '@/lib/format'
-import { toNumber } from '@/lib/utils'
 
 export type InquiryFormVehicle = {
   id: string
@@ -45,10 +44,7 @@ export function InquiryForm({
   providers?: FinancingProviderRow[]
   defaultType?: InquiryType
   defaultFinancing?: {
-    downPaymentAmount: number
-    downPaymentPercent: number
     loanTermMonths: number
-    interestRate: number
     providerId: string | null
   } | null
   sourcePath?: string
@@ -82,10 +78,7 @@ export function InquiryForm({
       preferredContactMethod: String(form.get('preferredContactMethod') ?? 'any'),
       preferredContactDate: String(form.get('preferredContactDate') ?? ''),
       financingProviderId: showFinancing ? String(form.get('financingProviderId') ?? '') : '',
-      downPaymentAmount: showFinancing ? String(form.get('downPaymentAmount') ?? '') : '',
-      downPaymentPercent: showFinancing ? String(form.get('downPaymentPercent') ?? '') : '',
       loanTermMonths: showFinancing ? String(form.get('loanTermMonths') ?? '') : '',
-      interestRate: showFinancing ? String(form.get('interestRate') ?? '') : '',
       sourcePath: sourcePath ?? '',
       website: String(form.get('website') ?? ''),
     }
@@ -291,47 +284,8 @@ export function InquiryForm({
                 ))}
               </Select>
             </Field>
-
-            <Field label="Down payment (%)" error={fieldErrors.downPaymentPercent}>
-              <Input
-                name="downPaymentPercent"
-                type="number"
-                inputMode="decimal"
-                min={0}
-                max={99}
-                step={1}
-                defaultValue={defaultFinancing?.downPaymentPercent ?? ''}
-              />
-            </Field>
-
-            <Field label="Down payment (₱)" error={fieldErrors.downPaymentAmount}>
-              <Input
-                name="downPaymentAmount"
-                type="number"
-                inputMode="numeric"
-                min={0}
-                step={5000}
-                defaultValue={
-                  defaultFinancing ? Math.round(defaultFinancing.downPaymentAmount) : ''
-                }
-              />
-            </Field>
-
-            <Field
-              label="Interest rate (%)"
-              error={fieldErrors.interestRate}
-              className="sm:col-span-2"
-            >
-              <Input
-                name="interestRate"
-                type="number"
-                inputMode="decimal"
-                min={0}
-                max={100}
-                step={0.25}
-                defaultValue={defaultFinancing?.interestRate ?? ''}
-              />
-            </Field>
+            {/* No down payment or interest fields: each unit's down payment is
+                fixed by its lender's sheet and is not negotiable. */}
           </div>
         </Fieldset>
       ) : (
@@ -357,21 +311,4 @@ export function InquiryForm({
       </div>
     </form>
   )
-}
-
-/** Turns calculator state into the form's financing defaults. */
-export function financingDefaultsFrom(state: {
-  downPayment: number
-  downPaymentPercent: number
-  termMonths: number
-  interestRate: number
-  providerId: string | null
-}) {
-  return {
-    downPaymentAmount: toNumber(state.downPayment) ?? 0,
-    downPaymentPercent: state.downPaymentPercent,
-    loanTermMonths: state.termMonths,
-    interestRate: state.interestRate,
-    providerId: state.providerId,
-  }
 }

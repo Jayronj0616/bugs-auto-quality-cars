@@ -11,7 +11,7 @@
  */
 
 import { labelFor } from '@/lib/constants'
-import { formatMileage, formatPeso, formatPercent, formatTime } from '@/lib/format'
+import { formatMileage, formatPeso, formatTime } from '@/lib/format'
 import type { BusinessHour } from '@/types/database'
 
 export type ChatVehicle = {
@@ -31,9 +31,9 @@ export type ChatVehicle = {
   seatingCapacity: number | null
   engine: string | null
   hasPhotos: boolean
-  /** The terms this vehicle's monthly figure was actually calculated from. */
-  downPaymentPercent: number
-  termMonths: number
+  /** The fixed down payment and term on the sheet the monthly figure comes from. */
+  downPayment: number | null
+  termMonths: number | null
 }
 
 export type ChatContext = {
@@ -47,7 +47,6 @@ export type ChatContext = {
   financingDisclaimer: string
   responseTimeNote: string | null
   vehicles: ChatVehicle[]
-  financing: { downPaymentPercent: number; termMonths: number; interestRate: number }
   providers: string[]
 }
 
@@ -170,17 +169,15 @@ export const GENERAL_QUESTIONS: ChatQuestion[] = [
     id: 'financing',
     label: 'How does financing work?',
     answer: (context) => {
-      const { downPaymentPercent, termMonths, interestRate } = context.financing
-
       return {
         paragraphs: [
-          `You pay a down payment, and the balance is spread over monthly instalments. Our calculator opens at ${formatPercent(downPaymentPercent)} down over ${termMonths} months at an indicative ${formatPercent(interestRate)}, and you can change any of those.`,
+          'Each unit has its own financing sheet from the lender: a fixed down payment, the all-in cash out, and the monthly payment for each term. The down payment is set by the sheet, not negotiated. Open a car and choose Installment to see its figures.',
           context.providers.length > 0
             ? `We work with ${joinWords(context.providers)}.`
             : 'Tell us which bank you prefer and we will check what terms are available.',
           context.financingDisclaimer,
         ],
-        links: [{ label: 'Open the financing calculator', href: '/financing' }],
+        links: [{ label: 'See financing per unit', href: '/financing' }],
       }
     },
   },
@@ -364,28 +361,22 @@ export const VEHICLE_QUESTIONS: ChatQuestion[] = [
     answer: (context, vehicle) => {
       if (!vehicle) return { paragraphs: ['Pick a vehicle first and I can check.'] }
 
-      if (!vehicle.monthly) {
+      if (!vehicle.monthly || !vehicle.downPayment || !vehicle.termMonths) {
         return {
           paragraphs: [
-            'I cannot estimate a monthly payment for this unit. Open the calculator and enter the figures you have in mind.',
+            'The financing sheet for this unit is not on the site yet. Message or call us and we will send you its down payment and monthly payments.',
           ],
-          links: [{ label: 'Open the calculator', href: '/financing' }],
+          links: contactLinks(context),
         }
       }
 
-      // The vehicle's own terms, so the sentence matches the figure.
-      const { downPaymentPercent, termMonths } = vehicle
-      const downPayment = (vehicle.price * downPaymentPercent) / 100
-
+      // The sheet's own figures, so the sentence matches the listing.
       return {
         paragraphs: [
-          `At ${formatPercent(downPaymentPercent)} down (${formatPeso(downPayment)}) over ${termMonths} months, the ${vehicle.title} works out to roughly ${formatPeso(vehicle.monthly)} per month.`,
+          `With the fixed down payment of ${formatPeso(vehicle.downPayment)} over ${vehicle.termMonths} months, the ${vehicle.title} is ${formatPeso(vehicle.monthly)} per month. Open the unit and choose Installment to see every term.`,
           context.financingDisclaimer,
         ],
-        links: [
-          vehicleLink(vehicle),
-          { label: 'Adjust the figures yourself', href: '/financing' },
-        ],
+        links: [vehicleLink(vehicle)],
       }
     },
   },

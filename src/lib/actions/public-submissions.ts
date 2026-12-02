@@ -3,7 +3,7 @@
 import { headers } from 'next/headers'
 import { revalidatePath } from 'next/cache'
 
-import { calculateFinancing } from '@/lib/financing/calculator'
+import { quotesFromSpecifications, sheetSnapshot } from '@/lib/financing/quotes'
 import { clientKey, rateLimit } from '@/lib/rate-limit'
 import { createPublicSupabaseClient, createServiceRoleClient } from '@/lib/supabase/server'
 import { inquirySchema, type InquiryInput } from '@/lib/validation/inquiry'
@@ -75,7 +75,16 @@ export async function submitInquiry(
     const vehicleId = vehicle?.id ?? null
     const price = vehicle ? resolvePricing(vehicle).price : null
 
-    const financing = buildFinancingSnapshot(values, price)
+    const provider = await resolveProvider(values.financingProviderId)
+    // The unit's own financing sheet, read on the server: the down payment and
+    // monthly stored with the inquiry are the sheet's, never figures posted by
+    // the browser.
+    const financing = sheetSnapshot(
+      quotesFromSpecifications(vehicle?.specifications ?? []),
+      provider?.name ?? null,
+      values.loanTermMonths,
+      price,
+    )
 
     const { data, error } = await supabase
       .from('inquiries')
@@ -95,7 +104,7 @@ export async function submitInquiry(
         loan_term_months: financing.loanTermMonths,
         interest_rate: financing.interestRate,
         estimated_monthly_payment: financing.estimatedMonthlyPayment,
-        financing_provider_id: await resolveProviderId(values.financingProviderId),
+        financing_provider_id: provider?.id ?? null,
         status: 'new',
         source_path: values.sourcePath,
       })
@@ -193,6 +202,7 @@ type PublicVehicle = {
   promo_label: string | null
   promo_starts_at: string | null
   promo_ends_at: string | null
+  specifications: { group_name: string; name: string; value: string; sort_order: number }[] | null
 }
 
 /**
@@ -207,7 +217,7 @@ async function loadPublicVehicle(vehicleId: string): Promise<PublicVehicle | nul
   const { data } = await supabase
     .from('vehicles')
     .select(
-      'id, brand, model, variant, year, srp, selling_price, promo_price, promo_label, promo_starts_at, promo_ends_at',
+      'id, brand, model, variant, year, srp, selling_price, promo_price, promo_label, promo_starts_at, promo_ends_at, specifications:vehicle_specifications(group_name, name, value, sort_order)',
     )
     .eq('id', vehicleId)
     .in('status', PUBLICLY_VISIBLE_STATUSES)
@@ -217,7 +227,9 @@ async function loadPublicVehicle(vehicleId: string): Promise<PublicVehicle | nul
 }
 
 /** Only stores a provider that actually exists and is active. */
-async function resolveProviderId(providerId: string | null): Promise<string | null> {
+async function resolveProvider(
+  providerId: string | null,
+): Promise<{ id: string; name: string } | null> {
   if (!providerId) return null
 
   const supabase = createPublicSupabaseClient()
@@ -225,73 +237,14 @@ async function resolveProviderId(providerId: string | null): Promise<string | nu
 
   const { data } = await supabase
     .from('financing_providers')
-    .select('id')
+    .select('id, name')
     .eq('id', providerId)
     .eq('is_active', true)
     .maybeSingle()
 
-  return data?.id ?? null
+  return data ?? null
 }
 
-/**
- * Rebuilds the financing snapshot from the authoritative vehicle price.
- *
- * The customer's down payment and term are their choice, but the monthly
- * payment stored against the inquiry is recomputed here - so the figure a
- * salesperson sees in the dashboard is one the system actually stands behind.
- */
-function buildFinancingSnapshot(
-  values: {
-    downPaymentAmount: number | null
-    downPaymentPercent: number | null
-    loanTermMonths: number | null
-    interestRate: number | null
-  },
-  price: number | null,
-) {
-  const empty = {
-    downPaymentAmount: null,
-    downPaymentPercent: null,
-    loanTermMonths: null,
-    interestRate: null,
-    estimatedMonthlyPayment: null,
-  }
-
-  if (!price || price <= 0 || !values.loanTermMonths) return empty
-
-  // Percent wins when both are present: it is what the UI slider actually sets.
-  const downPayment =
-    values.downPaymentPercent !== null
-      ? (price * values.downPaymentPercent) / 100
-      : (values.downPaymentAmount ?? 0)
-
-  const result = calculateFinancing({
-    vehiclePrice: price,
-    downPayment,
-    termMonths: values.loanTermMonths,
-    annualInterestRate: values.interestRate ?? 0,
-  })
-
-  if (!result.isValid) {
-    // Keep the customer's stated inputs for context, but do not record a
-    // monthly payment the maths does not support.
-    return {
-      downPaymentAmount: result.downPayment,
-      downPaymentPercent: result.downPaymentPercent,
-      loanTermMonths: values.loanTermMonths,
-      interestRate: values.interestRate,
-      estimatedMonthlyPayment: null,
-    }
-  }
-
-  return {
-    downPaymentAmount: result.downPayment,
-    downPaymentPercent: result.downPaymentPercent,
-    loanTermMonths: result.termMonths,
-    interestRate: result.annualInterestRate,
-    estimatedMonthlyPayment: result.monthlyPayment,
-  }
-}
 
 /** A new submission should show up in the dashboard without a hard refresh. */
 function revalidateAdminViews() {

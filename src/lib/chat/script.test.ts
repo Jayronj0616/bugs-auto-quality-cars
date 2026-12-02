@@ -33,7 +33,7 @@ const vehicle = (overrides: Partial<ChatVehicle> = {}): ChatVehicle => ({
   seatingCapacity: 5,
   engine: '1.3L Dual VVT-i',
   hasPhotos: true,
-  downPaymentPercent: 20,
+  downPayment: 197_000,
   termMonths: 60,
   ...overrides,
 })
@@ -52,7 +52,6 @@ const context = (overrides: Partial<ChatContext> = {}): ChatContext => ({
   financingDisclaimer: 'Estimated monthly payment only.',
   responseTimeNote: null,
   vehicles: [vehicle()],
-  financing: { downPaymentPercent: 20, termMonths: 60, interestRate: 7.5 },
   providers: ['BDO', 'BPI'],
   ...overrides,
 })
@@ -149,9 +148,16 @@ describe('figures', () => {
     expect(allText(answer)).toContain('Estimated monthly payment only.')
   })
 
+  it("quotes the sheet's fixed down payment in pesos, never a percentage", () => {
+    const text = allText(findQuestion('v-monthly')!.answer(context(), vehicle()))
+    expect(text).toContain('197,000')
+    expect(text).toContain('60 months')
+    expect(text).not.toContain('%')
+  })
+
   it('declines to estimate rather than inventing a figure', () => {
     const answer = findQuestion('v-monthly')!.answer(context(), vehicle({ monthly: null }))
-    expect(allText(answer)).toMatch(/cannot estimate/i)
+    expect(allText(answer)).toMatch(/not on the site yet/i)
   })
 
   it('reports the real price range', () => {

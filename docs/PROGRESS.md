@@ -36,6 +36,11 @@ Connected to a hosted Supabase project (`ap-southeast-2`) with the dealership's 
 
 - **5 vehicles published** — Hyundai H350, Chevrolet Camaro RS, Ford Territory, Ford Ranger
   Sport, FKM Slick 400 — with 72 of their own photographs and 4 walkaround videos.
+- **Financing sheets, no calculator** (2026-12-02): the Installment tab and /financing show each
+  unit's lender sheets as quoted (fixed down payment, all-in cash out, monthly per term). The
+  down payment is not negotiable, so the percentage/interest inputs are gone from the site and
+  the inquiry form; a unit without a sheet shows no monthly figure. Sheets are published with
+  `npm run financing:sheets` (supports two lenders per unit).
 - **JACCS financing** configured per vehicle. The quoted monthlies are stored verbatim as
   specifications, and per-vehicle rates are derived so the on-site calculator reproduces each
   quote to within a few pesos.

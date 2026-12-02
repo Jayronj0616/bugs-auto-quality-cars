@@ -1,13 +1,13 @@
 import type { Metadata } from 'next'
-import { CircleHelp, Info, Landmark } from 'lucide-react'
+import Link from 'next/link'
+import { CircleHelp, Info } from 'lucide-react'
 
-import { FinancingCalculator } from '@/components/financing/financing-calculator'
 import { Reveal } from '@/components/ui/reveal'
 import { ButtonLink, Card, CardBody, EmptyState, SectionHeading } from '@/components/ui/surfaces'
-import { getFinancingConfiguration } from '@/lib/data/financing'
+import { getFinancingSheets } from '@/lib/data/financing'
 import { getDealershipSettings } from '@/lib/data/settings'
-import { getInventoryFacets } from '@/lib/data/vehicles'
-import { formatPercent, formatPesoCompact } from '@/lib/format'
+import type { FinancingQuote } from '@/lib/financing/quotes'
+import { formatPeso } from '@/lib/format'
 
 export const revalidate = 600
 
@@ -15,47 +15,70 @@ export async function generateMetadata(): Promise<Metadata> {
   const settings = await getDealershipSettings()
 
   return {
-    title: 'Financing calculator',
-    description: `Estimate a monthly payment on any vehicle at ${settings.business_name}. Enter a price and pick a loan term to see what it would cost.`,
+    title: 'Financing',
+    description: `Down payment, all-in cash out and monthly payments for every unit at ${settings.business_name}, straight from the lenders' sheets.`,
     alternates: { canonical: '/financing' },
   }
 }
 
 const FAQ = [
   {
-    question: 'How is the estimate calculated?',
+    question: 'Where do these figures come from?',
     answer:
-      'We use the standard amortised loan formula: the amount financed is spread across your chosen term at the interest rate shown, so each monthly payment covers both interest and principal. A zero-interest promo simply divides the amount financed by the number of months.',
+      "Each unit's financing sheet from the lender. The down payment, cash out and monthly payments are the sheet's own figures, not an estimate.",
   },
   {
-    question: 'Is this the amount I will actually pay?',
+    question: 'Can I change the down payment?',
     answer:
-      'No. It is an estimate for the price and term you chose, using our standard figures. Your actual rate, term and approval depend on the financing provider and your own qualifications, and there are usually additional charges such as registration, insurance and chattel mortgage fees.',
+      "No. The down payment is fixed on each unit's sheet and is not negotiable. Choose the term that suits you, and that sets the monthly payment.",
   },
   {
     question: 'What do I need to apply?',
     answer:
-      'Requirements vary by provider, but usually include a valid ID, proof of income and proof of billing. Send us an inquiry and we will tell you exactly what your chosen provider asks for.',
+      'Requirements vary by lender, but usually include a valid ID, proof of income and proof of billing. Send us an inquiry and we will tell you exactly what your lender asks for.',
   },
   {
-    question: 'Can I pay a larger down payment?',
+    question: 'Is approval guaranteed?',
     answer:
-      'Yes, and it is usually worth it. A bigger down payment reduces the amount financed, which lowers both the monthly payment and the total interest you pay over the term.',
+      'Approval depends on the lender and your own qualifications. We will guide and support you for a fast approval.',
   },
 ]
 
-export default async function FinancingPage() {
-  const settings = await getDealershipSettings()
-  const [configuration, facets] = await Promise.all([
-    getFinancingConfiguration(settings),
-    getInventoryFacets(),
-  ])
+function years(termMonths: number) {
+  const value = termMonths / 12
+  return Number.isInteger(value) ? `${value} year${value === 1 ? '' : 's'}` : `${termMonths} months`
+}
 
-  // Open on something realistic rather than zero: the mid-point of the actual
-  // inventory is a better starting guess than an empty field.
-  const startingPrice = facets.priceRange
-    ? Math.round((facets.priceRange.min + facets.priceRange.max) / 2 / 10_000) * 10_000
-    : 1_000_000
+function Sheet({ quote }: { quote: FinancingQuote }) {
+  return (
+    <div className="min-w-0">
+      <h3 className="text-sm font-semibold text-ink-900">{quote.provider}</h3>
+      <dl className="mt-2 space-y-1.5 text-sm">
+        {quote.downPayment !== null ? (
+          <div className="flex justify-between gap-4">
+            <dt className="text-ink-600">Down payment</dt>
+            <dd className="tabular font-semibold text-ink-900">{formatPeso(quote.downPayment)}</dd>
+          </div>
+        ) : null}
+        {quote.totalCashOut !== null ? (
+          <div className="flex justify-between gap-4">
+            <dt className="text-ink-600">All-in cash out</dt>
+            <dd className="tabular font-semibold text-ink-900">{formatPeso(quote.totalCashOut)}</dd>
+          </div>
+        ) : null}
+        {quote.monthly.map((m) => (
+          <div key={m.termMonths} className="flex justify-between gap-4">
+            <dt className="text-ink-600">{years(m.termMonths)}</dt>
+            <dd className="tabular text-ink-900">{formatPeso(m.payment)}/mo</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  )
+}
+
+export default async function FinancingPage() {
+  const [settings, units] = await Promise.all([getDealershipSettings(), getFinancingSheets()])
 
   return (
     <>
@@ -63,107 +86,64 @@ export default async function FinancingPage() {
         <div className="container-page py-14 sm:py-20">
           <p className="eyebrow text-accent-300">Financing</p>
           <h1 className="mt-3 max-w-2xl text-3xl leading-tight font-bold sm:text-4xl lg:text-5xl">
-            Work out the monthly payment before you visit.
+            Know the down payment and monthly before you visit.
           </h1>
           <p className="mt-4 max-w-2xl text-sm leading-relaxed text-white/70 sm:text-base">
-            Enter a price and pick a term, and see what it would cost each month. When the
-            numbers work, send us an inquiry and we will handle the rest.
+            Every unit has its own financing sheet from the lender. The down payment is fixed, and
+            you choose the term.
           </p>
         </div>
       </header>
 
       <div className="container-page py-12 sm:py-16">
-        <div className="grid gap-10 lg:grid-cols-[minmax(0,28rem)_1fr] lg:gap-14">
-          <div>
-            <Card>
-              <CardBody>
-                <h2 className="mb-5 text-lg font-semibold text-ink-900">Estimate a payment</h2>
-                <FinancingCalculator
-                  configuration={configuration}
-                  initialPrice={startingPrice}
-                  priceEditable
-                />
-              </CardBody>
-            </Card>
+        <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-14">
+          <div className="min-w-0">
+            <SectionHeading eyebrow="Per unit" title="Financing sheets" />
 
-            <div className="mt-4 flex flex-wrap gap-2">
-              <ButtonLink href="/cars" variant="outline" fullWidth className="sm:w-auto">
-                Browse vehicles
-              </ButtonLink>
-              <ButtonLink href="/contact" fullWidth className="sm:w-auto">
-                Ask about financing
-              </ButtonLink>
+            {units.length > 0 ? (
+              <ul className="mt-6 space-y-4">
+                {units.map((unit) => (
+                  <li key={unit.slug}>
+                    <Card>
+                      <CardBody>
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <Link
+                            href={`/cars/${unit.slug}`}
+                            className="text-base font-semibold text-ink-900 hover:underline"
+                          >
+                            {unit.title}
+                          </Link>
+                          <span className="tabular text-sm text-ink-600">
+                            Cash price {formatPeso(unit.price)}
+                          </span>
+                        </div>
+                        <div className="mt-4 grid gap-6 border-t border-ink-100 pt-4 sm:grid-cols-2">
+                          {unit.quotes.map((quote) => (
+                            <Sheet key={quote.provider} quote={quote} />
+                          ))}
+                        </div>
+                      </CardBody>
+                    </Card>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <EmptyState
+                className="mt-6"
+                icon={<Info className="size-6" aria-hidden="true" />}
+                title="No financing sheets published yet"
+                description="Message or call us and we will send you the down payment and monthly payments for the unit you like."
+                action={<ButtonLink href="/contact">Ask about financing</ButtonLink>}
+              />
+            )}
+
+            <div className="mt-6 flex items-start gap-3 rounded-card border border-ink-200 bg-ink-100/60 p-5">
+              <Info className="mt-0.5 size-5 shrink-0 text-ink-500" aria-hidden="true" />
+              <p className="text-sm leading-relaxed text-ink-700">{settings.financing_disclaimer}</p>
             </div>
           </div>
 
-          <div className="min-w-0 space-y-12">
-            <Reveal>
-              <SectionHeading
-                eyebrow="Partners"
-                title="Financing options"
-                description="The providers we work with, and the terms currently configured."
-              />
-
-              {configuration.options.length > 0 ? (
-                <ul className="mt-6 space-y-4">
-                  {configuration.options.map((option) => (
-                    <li
-                      key={option.provider.id}
-                      className="rounded-card border border-ink-200 bg-white p-5 shadow-card"
-                    >
-                      <div className="flex items-start justify-between gap-4">
-                        <div className="min-w-0">
-                          <h3 className="text-base font-semibold text-ink-900">
-                            {option.provider.name}
-                          </h3>
-                          {option.provider.description ? (
-                            <p className="mt-1 text-sm leading-relaxed text-ink-600">
-                              {option.provider.description}
-                            </p>
-                          ) : null}
-                        </div>
-                        <Landmark className="size-5 shrink-0 text-ink-300" aria-hidden="true" />
-                      </div>
-
-                      <dl className="mt-4 flex flex-wrap gap-x-6 gap-y-2 border-t border-ink-100 pt-3.5 text-sm">
-                        {option.terms.map((term) => (
-                          <div key={term.termMonths}>
-                            <dt className="text-xs text-ink-500">{term.termMonths} months</dt>
-                            <dd className="tabular font-semibold text-ink-900">
-                              {formatPercent(term.interestRate)}
-                              <span className="ml-1 text-xs font-normal text-ink-500">
-                                min {formatPercent(term.minimumDownPaymentPercent)} down
-                              </span>
-                            </dd>
-                          </div>
-                        ))}
-                      </dl>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <EmptyState
-                  className="mt-6"
-                  icon={<Landmark className="size-6" aria-hidden="true" />}
-                  title="Financing partners not published yet"
-                  description={`The calculator uses our standard indicative rate of ${formatPercent(settings.default_interest_rate)}. Contact us and we will walk you through the options available for the unit you are interested in.`}
-                  action={<ButtonLink href="/contact">Ask about financing</ButtonLink>}
-                />
-              )}
-            </Reveal>
-
-            <Reveal>
-              <div className="flex items-start gap-3 rounded-card border border-ink-200 bg-ink-100/60 p-5">
-                <Info className="mt-0.5 size-5 shrink-0 text-ink-500" aria-hidden="true" />
-                <div>
-                  <h2 className="text-sm font-semibold text-ink-900">Important</h2>
-                  <p className="mt-1 text-sm leading-relaxed text-ink-700">
-                    {configuration.disclaimer}
-                  </p>
-                </div>
-              </div>
-            </Reveal>
-
+          <div className="min-w-0">
             <Reveal>
               <SectionHeading eyebrow="Questions" title="How financing works" />
               <dl className="mt-6 divide-y divide-ink-200 border-y border-ink-200">
@@ -182,24 +162,13 @@ export default async function FinancingPage() {
                   </div>
                 ))}
               </dl>
+              <div className="mt-6 flex flex-wrap gap-2">
+                <ButtonLink href="/cars" variant="outline">
+                  Browse vehicles
+                </ButtonLink>
+                <ButtonLink href="/contact">Ask about financing</ButtonLink>
+              </div>
             </Reveal>
-
-            {facets.priceRange ? (
-              <Reveal>
-                <div className="rounded-card bg-brand-900 p-6 text-white sm:p-8">
-                  <h2 className="text-xl font-semibold sm:text-2xl">
-                    Vehicles from {formatPesoCompact(facets.priceRange.min)}
-                  </h2>
-                  <p className="mt-2 max-w-lg text-sm leading-relaxed text-white/70">
-                    Every listing shows its cash price and an estimated monthly payment, so you can
-                    compare without doing the maths twice.
-                  </p>
-                  <ButtonLink href="/cars" variant="inverted" className="mt-6">
-                    Browse the inventory
-                  </ButtonLink>
-                </div>
-              </Reveal>
-            ) : null}
           </div>
         </div>
       </div>

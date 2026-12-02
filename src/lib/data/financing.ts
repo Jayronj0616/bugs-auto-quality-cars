@@ -2,15 +2,19 @@ import 'server-only'
 
 import { cache } from 'react'
 
-import { LOAN_TERMS } from '@/lib/constants'
+import { AVAILABLE_STATUSES } from '@/lib/constants'
+import { estimateMonthlyPayment, fixedDownPayment } from '@/lib/financing/calculator'
+import { quotesFromSpecifications, type FinancingQuote } from '@/lib/financing/quotes'
+import { resolvePricing } from '@/lib/pricing'
 import { createPublicSupabaseClient } from '@/lib/supabase/server'
-import type { FinancingProviderRow, FinancingRateRow } from '@/types/database'
+import type { FinancingProviderRow, VehicleRow, VehicleSpecificationRow } from '@/types/database'
 
 import type { FinancingDefaults } from './vehicles'
 import type { DealershipSettings } from './settings'
 
 /**
- * Financing configuration for the public calculator.
+ * Financing data for the public site: providers, per-vehicle rates and the
+ * lenders' sheets.
  *
  * A "rate" is one row per provider and term. Rows with a vehicle_id override the
  * provider's general rate for that vehicle, which is how a manufacturer promo
@@ -30,14 +34,6 @@ export type FinancingOption = {
   terms: FinancingTerm[]
 }
 
-export type FinancingConfiguration = {
-  options: FinancingOption[]
-  defaults: FinancingDefaults
-  disclaimer: string
-  /** Terms offered across all providers, for the generic calculator page. */
-  availableTerms: number[]
-}
-
 export const getFinancingProviders = cache(async (): Promise<FinancingProviderRow[]> => {
   const supabase = createPublicSupabaseClient()
   if (!supabase) return []
@@ -55,80 +51,6 @@ export const getFinancingProviders = cache(async (): Promise<FinancingProviderRo
   }
   return data ?? []
 })
-
-const getFinancingRates = cache(async (vehicleId: string | null): Promise<FinancingRateRow[]> => {
-  const supabase = createPublicSupabaseClient()
-  if (!supabase) return []
-
-  // Grab the general rates plus this vehicle's overrides in one round trip.
-  const filter = vehicleId ? `vehicle_id.is.null,vehicle_id.eq.${vehicleId}` : 'vehicle_id.is.null'
-
-  const { data, error } = await supabase
-    .from('financing_rates')
-    .select('*')
-    .eq('is_active', true)
-    .or(filter)
-    .order('term_months', { ascending: true })
-
-  if (error) {
-    console.error('[financing] rates failed:', error.message)
-    return []
-  }
-  return data ?? []
-})
-
-/**
- * Resolves what the calculator should offer for a given vehicle (or, with a
- * null vehicle, for the standalone financing page).
- */
-export async function getFinancingConfiguration(
-  settings: DealershipSettings,
-  vehicle: { id: string; default_down_payment_percent: number | null; default_term_months: number | null } | null = null,
-): Promise<FinancingConfiguration> {
-  const [providers, rates] = await Promise.all([
-    getFinancingProviders(),
-    getFinancingRates(vehicle?.id ?? null),
-  ])
-
-  const byProvider = new Map<string, Map<number, FinancingTerm>>()
-
-  for (const rate of rates) {
-    const terms = byProvider.get(rate.provider_id) ?? new Map<number, FinancingTerm>()
-    const existing = terms.get(rate.term_months)
-    const isVehicleSpecific = rate.vehicle_id !== null
-
-    // A vehicle-specific rate always wins over the provider's general rate.
-    if (!existing || (isVehicleSpecific && !existing.isVehicleSpecific)) {
-      terms.set(rate.term_months, {
-        termMonths: rate.term_months,
-        interestRate: Number(rate.interest_rate),
-        minimumDownPaymentPercent: Number(rate.minimum_down_payment_percent),
-        isVehicleSpecific,
-      })
-    }
-    byProvider.set(rate.provider_id, terms)
-  }
-
-  const options: FinancingOption[] = providers
-    .map((provider) => ({
-      provider,
-      terms: [...(byProvider.get(provider.id)?.values() ?? [])].sort(
-        (a, b) => a.termMonths - b.termMonths,
-      ),
-    }))
-    .filter((option) => option.terms.length > 0)
-
-  const availableTerms = [...new Set(options.flatMap((o) => o.terms.map((t) => t.termMonths)))].sort(
-    (a, b) => a - b,
-  )
-
-  return {
-    options,
-    defaults: resolveFinancingDefaults(settings, vehicle, options),
-    disclaimer: settings.financing_disclaimer,
-    availableTerms: availableTerms.length > 0 ? availableTerms : [...LOAN_TERMS],
-  }
-}
 
 /**
  * The starting values the calculator opens on.
@@ -224,18 +146,75 @@ export async function getVehicleRates(vehicleIds: string[]): Promise<Map<string,
 }
 
 /**
- * The rate to quote for a vehicle at a given term.
+ * The lowest monthly on a unit's own financing sheets, with the fixed down
+ * payment and term it belongs to - the "from ₱X/month" figure.
  *
- * Prefers an exact term match; otherwise takes the longest configured term,
- * because that is the one a "from ₱X/month" figure should be based on.
+ * Each rate row was derived from a lender's sheet together with that sheet's
+ * own down payment, so this reproduces the sheet's figure. A unit without a
+ * sheet gets null: a guess from the dealership's generic default rate quoted
+ * customers payments the dealership could not actually offer.
  */
-export function pickVehicleRate(
+export function lowestSheetMonthly(
+  price: number,
   rates: VehicleRate[] | undefined,
-  termMonths: number,
-): VehicleRate | null {
-  if (!rates || rates.length === 0) return null
-  return (
-    rates.find((rate) => rate.termMonths === termMonths) ??
-    [...rates].sort((a, b) => b.termMonths - a.termMonths)[0]
-  )
+): { monthly: number; downPayment: number; termMonths: number } | null {
+  let best: { monthly: number; downPayment: number; termMonths: number } | null = null
+  for (const rate of rates ?? []) {
+    const monthly = estimateMonthlyPayment({
+      vehiclePrice: price,
+      downPaymentPercent: rate.minimumDownPaymentPercent,
+      termMonths: rate.termMonths,
+      annualInterestRate: rate.interestRate,
+    })
+    if (monthly > 0 && (!best || monthly < best.monthly)) {
+      best = {
+        monthly,
+        downPayment: fixedDownPayment(price, rate.minimumDownPaymentPercent),
+        termMonths: rate.termMonths,
+      }
+    }
+  }
+  return best
 }
+
+export type UnitFinancingSheet = {
+  slug: string
+  title: string
+  price: number
+  quotes: FinancingQuote[]
+}
+
+/**
+ * Every available unit's financing sheets, for the /financing page. Units
+ * without a sheet are left out rather than given an estimate.
+ */
+export const getFinancingSheets = cache(async (): Promise<UnitFinancingSheet[]> => {
+  const supabase = createPublicSupabaseClient()
+  if (!supabase) return []
+
+  const { data, error } = await supabase
+    .from('vehicles')
+    .select(
+      'slug, brand, model, variant, year, srp, selling_price, promo_price, promo_label, promo_starts_at, promo_ends_at, specifications:vehicle_specifications(group_name, name, value, sort_order)',
+    )
+    .in('status', AVAILABLE_STATUSES)
+    .order('selling_price', { ascending: true })
+
+  if (error) {
+    console.error('[financing] sheets failed:', error.message)
+    return []
+  }
+
+  const rows = (data ?? []) as unknown as (VehicleRow & {
+    specifications: VehicleSpecificationRow[] | null
+  })[]
+
+  return rows
+    .map((row) => ({
+      slug: row.slug,
+      title: [row.year, row.brand, row.model, row.variant].filter(Boolean).join(' '),
+      price: resolvePricing(row).price,
+      quotes: quotesFromSpecifications(row.specifications ?? []),
+    }))
+    .filter((unit) => unit.quotes.length > 0)
+})
